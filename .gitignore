@@ -8,6 +8,14 @@
 *.so
 *.dylib
 
+# Local Go builds
+/enron
+/bin/
+
+# Enron dataset archive and extracted mailboxes
+enron_mail_*.tar.gz
+maildir/
+
 # Test binary, built with `go test -c`
 *.test
 
