@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestServerClosesIncompleteRequest(t *testing.T) {
+	server := httptest.NewUnstartedServer(nil)
+	server.Config = newServer(slog.New(slog.DiscardHandler))
+	// Shorten the wait while preserving a disabled read timeout.
+	server.Config.ReadTimeout = min(server.Config.ReadTimeout, 100*time.Millisecond)
+	server.Start()
+	defer server.Close()
+
+	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Declare a body but leave it unfinished. The server must close the connection.
+	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatalf("waiting for server to close the connection: %v", err)
+	}
+}
+
+func TestShutdownPreservesListenError(t *testing.T) {
+	bindErr := errors.New("address already in use")
+	serveErr := make(chan error, 1)
+	serveErr <- bindErr
+
+	if err := shutdown(&http.Server{}, serveErr); !errors.Is(err, bindErr) {
+		t.Fatalf("shutdown returned %v, want the original bind error", err)
+	}
+}
+
+func TestRunFinishesActiveRequest(t *testing.T) {
+	timeout, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(timeout)
+	defer cancel()
+
+	addr := make(chan string, 1)
+	shuttingDown := make(chan struct{})
+	server := &http.Server{
+		Addr: "127.0.0.1:0",
+		BaseContext: func(l net.Listener) context.Context {
+			addr <- l.Addr().String()
+			return timeout
+		},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			cancel()
+			select {
+			case <-shuttingDown:
+				w.WriteHeader(http.StatusNoContent)
+			case <-timeout.Done():
+				t.Error("shutdown did not start")
+			}
+		}),
+	}
+	server.RegisterOnShutdown(func() { close(shuttingDown) })
+	defer server.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, server, slog.New(slog.DiscardHandler)) }()
+
+	select {
+	case address := <-addr:
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get("http://" + address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Errorf("got status %d, want 204", resp.StatusCode)
+		}
+	case err := <-done:
+		t.Fatalf("server exited before listening: %v", err)
+	case <-timeout.Done():
+		t.Fatal("server did not start")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-timeout.Done():
+		t.Fatal("server did not stop")
+	}
+}
