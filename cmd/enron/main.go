@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/hunniaattila/enron/internal/api"
@@ -19,9 +23,35 @@ func main() {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	logger.Info("Starting HTTP server", "addr", server.Addr)
-	if err := server.ListenAndServe(); err != nil {
+	if err := run(context.Background(), server, logger); err != nil {
 		logger.Error("HTTP server failed", "addr", server.Addr, "error", err)
 		os.Exit(1)
 	}
+}
+
+func run(parent context.Context, server *http.Server, logger *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("Starting HTTP server", "addr", server.Addr)
+		serveErr <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
+		stop() // Restore default signal handling so a second interrupt can force exit.
+	}
+
+	logger.Info("Shutting down HTTP server")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	return nil
 }
