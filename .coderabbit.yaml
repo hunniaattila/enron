@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+reviews:
+  high_level_summary_in_walkthrough: true
+  in_progress_fortune: false
+  enable_prompt_for_ai_agents: false
+
+  path_instructions:
+    - path: "**/*.go"
+      instructions: |
+        Pay particular attention to:
+        - Goroutine lifecycle and cancellation.
+        - Shared state and potential data races.
+        - Resource ownership and cleanup.
+        - Memory usage when processing large datasets.
+        - Error propagation and partial failure handling.
+
+        Explain the reasoning behind suggested changes.
+        Where applicable, describe a concrete scenario in
+        which the current implementation could fail.
