@@ -1,2 +1,25 @@
-# enron
-Enron dataset ingest assignment
+# Enron email metrics
+
+The goal is to build a Go service that runs locally, ingests the
+[May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), and
+reports ingestion progress and the ten most frequent senders over HTTP.
+
+The repository is currently in setup. The service is not yet runnable.
+
+## Planned API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/start` | Start downloading and processing the dataset. |
+| GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
+| GET | `/top-senders` | Return the ten most frequent senders and their message counts. |
+
+## Proposed counting rules
+
+Each email file counts once. If a message appears in the sender's sent
+folder and two recipients' inboxes, it contributes three to the sender's
+count. The dataset can assign different Message-IDs to copies with
+identical content, so we cannot reliably identify a single send event.
+
+Group messages by the original `From` header value. Some addresses in
+the dataset contain consecutive dots, which strict address parsers reject.
