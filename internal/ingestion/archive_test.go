@@ -5,14 +5,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
 )
 
 func TestWalkArchiveVisitsRegularFiles(t *testing.T) {
+	want := []string{"From: a@example.test\n\nFirst", "From: b@example.test\n\nSecond"}
 	var messages []string
-	err := walkArchive(bytes.NewReader(testArchive(t)), func(file io.Reader) error {
+	err := walkArchive(bytes.NewReader(testArchive(t, want...)), func(file io.Reader) error {
 		data, err := io.ReadAll(file)
 		if err != nil {
 			return err
@@ -23,7 +25,6 @@ func TestWalkArchiveVisitsRegularFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"From: a@example.test\n\nFirst", "From: b@example.test\n\nSecond"}
 	if !slices.Equal(messages, want) {
 		t.Errorf("got %q, want %q", messages, want)
 	}
@@ -32,7 +33,7 @@ func TestWalkArchiveVisitsRegularFiles(t *testing.T) {
 func TestWalkArchiveStopsOnVisitorError(t *testing.T) {
 	want := errors.New("processing failed")
 	calls := 0
-	err := walkArchive(bytes.NewReader(testArchive(t)), func(io.Reader) error {
+	err := walkArchive(bytes.NewReader(testArchive(t, "first", "second")), func(io.Reader) error {
 		calls++
 		return want
 	})
@@ -42,7 +43,7 @@ func TestWalkArchiveStopsOnVisitorError(t *testing.T) {
 }
 
 func TestWalkArchiveRejectsTruncatedGzip(t *testing.T) {
-	data := testArchive(t)
+	data := testArchive(t, "message")
 	truncated := data[:len(data)-1]
 	err := walkArchive(bytes.NewReader(truncated), func(io.Reader) error { return nil })
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -50,7 +51,7 @@ func TestWalkArchiveRejectsTruncatedGzip(t *testing.T) {
 	}
 }
 
-func testArchive(t *testing.T) []byte {
+func testArchive(t *testing.T, messages ...string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -59,15 +60,13 @@ func testArchive(t *testing.T) []byte {
 	if err := tw.WriteHeader(&tar.Header{Name: "maildir/", Typeflag: tar.TypeDir}); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []struct{ name, body string }{
-		{"maildir/1", "From: a@example.test\n\nFirst"},
-		{"maildir/2", "From: b@example.test\n\nSecond"},
-	} {
-		header := &tar.Header{Name: file.name, Typeflag: tar.TypeReg, Size: int64(len(file.body))}
+	for i, body := range messages {
+		name := fmt.Sprintf("maildir/%d", i+1)
+		header := &tar.Header{Name: name, Typeflag: tar.TypeReg, Size: int64(len(body))}
 		if err := tw.WriteHeader(header); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.WriteString(tw, file.body); err != nil {
+		if _, err := io.WriteString(tw, body); err != nil {
 			t.Fatal(err)
 		}
 	}

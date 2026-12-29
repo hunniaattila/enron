@@ -17,7 +17,7 @@ that the HTTP server can respond.
 | --- | --- | --- |
 | POST | `/start` | Start downloading and processing the dataset. |
 | GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
-| GET | `/top-senders` | Return the ten most frequent senders and their message counts. |
+| GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
 
 ## Proposed counting rules
 
@@ -28,3 +28,5 @@ identical content, so we cannot reliably identify a single send event.
 
 Group messages by the original `From` header value. Some addresses in
 the dataset contain consecutive dots, which strict address parsers reject.
+Messages with a missing or empty `From` count toward progress and are
+excluded from sender rankings.
