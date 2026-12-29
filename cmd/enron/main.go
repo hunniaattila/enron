@@ -15,17 +15,23 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-
-	server := &http.Server{
-		Addr:              ":8080",
-		Handler:           api.NewHandler(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
+	server := newServer(logger)
 
 	if err := run(context.Background(), server, logger); err != nil {
 		logger.Error("HTTP server failed", "addr", server.Addr, "error", err)
 		os.Exit(1)
+	}
+}
+
+func newServer(logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Addr:              ":8080",
+		Handler:           api.NewHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 }
 

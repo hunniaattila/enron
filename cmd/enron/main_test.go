@@ -2,12 +2,40 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestServerClosesIncompleteRequest(t *testing.T) {
+	server := httptest.NewUnstartedServer(nil)
+	server.Config = newServer(slog.New(slog.DiscardHandler))
+	// Shorten the wait while preserving a disabled read timeout.
+	server.Config.ReadTimeout = min(server.Config.ReadTimeout, 100*time.Millisecond)
+	server.Start()
+	defer server.Close()
+
+	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Declare a body but leave it unfinished. The server must close the connection.
+	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatalf("waiting for server to close the connection: %v", err)
+	}
+}
 
 func TestRunFinishesActiveRequest(t *testing.T) {
 	timeout, stop := context.WithTimeout(t.Context(), 5*time.Second)
