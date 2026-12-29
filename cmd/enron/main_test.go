@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -34,6 +35,16 @@ func TestServerClosesIncompleteRequest(t *testing.T) {
 	}
 	if _, err := io.Copy(io.Discard, conn); err != nil {
 		t.Fatalf("waiting for server to close the connection: %v", err)
+	}
+}
+
+func TestShutdownPreservesListenError(t *testing.T) {
+	bindErr := errors.New("address already in use")
+	serveErr := make(chan error, 1)
+	serveErr <- bindErr
+
+	if err := shutdown(&http.Server{}, serveErr); !errors.Is(err, bindErr) {
+		t.Fatalf("shutdown returned %v, want the original bind error", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -53,11 +54,19 @@ func run(parent context.Context, server *http.Server, logger *slog.Logger) error
 	}
 
 	logger.Info("Shutting down HTTP server")
+	return shutdown(server, serveErr)
+}
+
+func shutdown(server *http.Server, serveErr <-chan error) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	// Cancellation and a failed listen can become ready at the same time.
+	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve HTTP: %w", err)
 	}
 	return nil
 }
