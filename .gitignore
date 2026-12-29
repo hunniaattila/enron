@@ -16,6 +16,10 @@
 enron_mail_*.tar.gz
 maildir/
 
+# Allow synthetic fixtures in Go testdata directories
+!**/testdata/enron_mail_*.tar.gz
+!**/testdata/maildir/
+
 # Test binary, built with `go test -c`
 *.test
 
