@@ -30,3 +30,6 @@ Group messages by the original `From` header value. Some addresses in
 the dataset contain consecutive dots, which strict address parsers reject.
 Messages with a missing or empty `From` count toward progress and are
 excluded from sender rankings.
+
+Rank senders by message count, highest first. Break ties by the original
+`From` value in ascending, case-sensitive order. Return at most ten senders.
