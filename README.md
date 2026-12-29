@@ -4,7 +4,12 @@ The goal is to build a Go service that runs locally, ingests the
 [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), and
 reports ingestion progress and the ten most frequent senders over HTTP.
 
-The repository is currently in setup. The service is not yet runnable.
+## Run locally
+
+With Go 1.26 or later, run `go run ./cmd/enron` from the repository root.
+In another terminal, run `curl -i http://localhost:8080/healthz`.
+The liveness check returns `200 OK` with an empty body. It only checks
+that the HTTP server can respond.
 
 ## Planned API
 
