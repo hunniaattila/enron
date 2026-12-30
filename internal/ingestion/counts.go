@@ -1,23 +1,34 @@
 package ingestion
 
-import "io"
+import (
+	"errors"
+	"io"
+)
 
-// countSenders reports progress after each parsed message and returns
-// sender counts only after the entire archive has been read successfully.
-func countSenders(src io.Reader, reportProgress func(int)) (map[string]int, error) {
+// Progress tracks processed files, including those with malformed headers.
+type Progress struct {
+	Processed int
+	Malformed int
+}
+
+// countSenders reports progress after each file and returns sender counts
+// only after the entire archive has been read successfully.
+func countSenders(src io.Reader, reportProgress func(Progress)) (map[string]int, error) {
 	counts := make(map[string]int)
-	processed := 0
+	var progress Progress
 
 	err := walkArchive(src, func(file io.Reader) error {
 		sender, err := readSender(file)
-		if err != nil {
+		switch {
+		case errors.Is(err, errMalformedHeader):
+			progress.Malformed++
+		case err != nil:
 			return err
-		}
-		if sender != "" {
+		case sender != "":
 			counts[sender]++
 		}
-		processed++
-		reportProgress(processed)
+		progress.Processed++
+		reportProgress(progress)
 		return nil
 	})
 	if err != nil {

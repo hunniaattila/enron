@@ -31,8 +31,17 @@ func TestReadSenderMissingHeader(t *testing.T) {
 }
 
 func TestReadSenderMalformedHeader(t *testing.T) {
-	if _, err := readSender(strings.NewReader("invalid header\n\n")); err == nil {
-		t.Fatal("expected an error for a malformed header")
+	_, err := readSender(strings.NewReader("invalid header\n\n"))
+	if !errors.Is(err, errMalformedHeader) {
+		t.Fatalf("got %v, want errMalformedHeader", err)
+	}
+}
+
+func TestReadSenderPreservesReadError(t *testing.T) {
+	want := errors.New("download interrupted")
+	_, err := readSender(iotest.ErrReader(want))
+	if !errors.Is(err, want) {
+		t.Fatalf("got %v, want original read error", err)
 	}
 }
 

@@ -29,7 +29,10 @@ identical content, so we cannot reliably identify a single send event.
 Group messages by the original `From` header value. Some addresses in
 the dataset contain consecutive dots, which strict address parsers reject.
 Messages with a missing or empty `From` count toward progress and are
-excluded from sender rankings.
+excluded from sender rankings. Files with malformed email headers also
+count as processed and are tracked separately. They do not contribute to
+sender rankings. A read or archive error fails ingestion and discards
+partial rankings.
 
 Rank senders by message count, highest first. Break ties by the original
 `From` value in ascending, case-sensitive order. Return at most ten senders.
