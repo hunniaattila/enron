@@ -2,8 +2,8 @@
 
 The Go package [internal/ingestion](internal/ingestion) streams the
 [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
-progress and ranks the ten most frequent senders. The HTTP server currently
-exposes only `GET /healthz`. The ingestion routes below are planned.
+progress and ranks the ten most frequent senders. The HTTP server exposes
+`GET /healthz` and `GET /status`. Starting ingestion over HTTP is planned.
 
 ## Run locally
 
@@ -14,12 +14,23 @@ The liveness check returns `200 OK` with an empty body.
 Run `go test -race ./...` to exercise the worker with synthetic archives.
 The automated tests do not download the dataset.
 
-## Planned API
+## Check ingestion status
+
+Run `curl http://localhost:8080/status` to get a JSON snapshot. The server
+stays idle until the start route is connected.
+
+```json
+{"state":"idle","finished":false,"processed":0,"malformed":0}
+```
+
+`finished` is true for both completed and failed runs. The processed total
+includes malformed files.
+
+## Planned routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/start` | Start downloading and processing the dataset. |
-| GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
 | GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
 
 ## How ingestion works

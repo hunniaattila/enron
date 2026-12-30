@@ -12,11 +12,15 @@ import (
 	"time"
 
 	"github.com/hunniaattila/enron/internal/api"
+	"github.com/hunniaattila/enron/internal/ingestion"
 )
+
+const datasetURL = "https://www.cs.cmu.edu/~enron/enron_mail_20150507.tar.gz"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	server := newServer(logger)
+	service := ingestion.NewService(http.DefaultClient, datasetURL, logger)
+	server := newServer(logger, api.NewHandler(service, logger))
 
 	if err := run(context.Background(), server, logger); err != nil {
 		logger.Error("HTTP server failed", "addr", server.Addr, "error", err)
@@ -24,10 +28,10 @@ func main() {
 	}
 }
 
-func newServer(logger *slog.Logger) *http.Server {
+func newServer(logger *slog.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              ":8080",
-		Handler:           api.NewHandler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

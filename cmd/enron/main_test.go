@@ -14,7 +14,7 @@ import (
 
 func TestServerClosesIncompleteRequest(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
-	server.Config = newServer(slog.New(slog.DiscardHandler))
+	server.Config = newServer(slog.New(slog.DiscardHandler), http.NotFoundHandler())
 	// Shorten the wait while preserving a disabled read timeout.
 	server.Config.ReadTimeout = min(server.Config.ReadTimeout, 100*time.Millisecond)
 	server.Start()
