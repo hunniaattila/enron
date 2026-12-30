@@ -7,12 +7,42 @@ progress and ranks the ten most frequent senders. The HTTP server exposes
 
 ## Run locally
 
+### With Go
+
 With Go 1.26 or later, run `go run ./cmd/enron` from the repository root.
 In another terminal, run `curl -i http://localhost:8080/healthz`.
 The liveness check returns `200 OK` with an empty body.
 
 Run `go test -race ./...` to exercise the worker with synthetic archives.
 The automated tests do not download the dataset.
+
+### With Docker
+
+From the repository root, build and start the service, then check its health.
+
+```sh
+docker build -t enron:local .
+docker run --detach --name enron --read-only --stop-timeout 15 \
+  --publish 127.0.0.1:8080:8080 enron:local
+curl -i http://127.0.0.1:8080/healthz
+```
+
+The build stage compiles a static Go binary. The distroless runtime runs
+it as a non-root user and includes CA certificates for the HTTPS download.
+The service streams the archive in memory and needs no writable volume.
+
+Use the same API commands below. To check graceful shutdown, run the
+following commands while the service is running.
+
+```sh
+docker stop enron
+docker inspect --format '{{.State.ExitCode}}' enron
+docker rm enron
+```
+
+Expect exit code `0`. Docker sends SIGTERM directly to the Go process and
+allows 15 seconds before forcing it to exit. The service uses up to ten
+seconds for graceful shutdown.
 
 ## Start ingestion
 
