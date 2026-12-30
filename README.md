@@ -19,6 +19,14 @@ that the HTTP server can respond.
 | GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
 | GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
 
+### Ingestion lifecycle
+
+The service starts `idle`. Each accepted start clears progress and rankings
+and moves to `running`. A second start while running leaves the run untouched.
+Both `completed` and `failed` mean `finished` is true. A failed run keeps its
+last progress. Only a completed run has rankings. Either outcome allows a
+new run. Each process keeps its own state in memory.
+
 ## Proposed counting rules
 
 Each email file counts once. If a message appears in the sender's sent
