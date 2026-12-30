@@ -1,0 +1,9 @@
+**
+!go.mod
+!cmd
+!internal
+**/*_test.go
+**/testdata
+**/*.tar.gz
+**/maildir
+**/.env*
