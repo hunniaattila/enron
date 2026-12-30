@@ -1,15 +1,18 @@
 # Enron email metrics
 
-The goal is to build a Go service that runs locally, ingests the
-[May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), and
-reports ingestion progress and the ten most frequent senders over HTTP.
+The Go package [internal/ingestion](internal/ingestion) streams the
+[May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
+progress and ranks the ten most frequent senders. The HTTP server currently
+exposes only `GET /healthz`. The ingestion routes below are planned.
 
 ## Run locally
 
 With Go 1.26 or later, run `go run ./cmd/enron` from the repository root.
 In another terminal, run `curl -i http://localhost:8080/healthz`.
-The liveness check returns `200 OK` with an empty body. It only checks
-that the HTTP server can respond.
+The liveness check returns `200 OK` with an empty body.
+
+Run `go test -race ./...` to exercise the worker with synthetic archives.
+The automated tests do not download the dataset.
 
 ## Planned API
 
@@ -19,28 +22,94 @@ that the HTTP server can respond.
 | GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
 | GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
 
-### Ingestion lifecycle
+## How ingestion works
 
-The service starts `idle`. Each accepted start clears progress and rankings
-and moves to `running`. A second start while running leaves the run untouched.
-Both `completed` and `failed` mean `finished` is true. A failed run keeps its
-last progress. Only a completed run has rankings. Either outcome allows a
-new run. Each process keeps its own state in memory.
+1. [Service.Start](internal/ingestion/worker.go) reserves a run before launching
+   the background worker. A second start during ingestion returns
+   `ErrAlreadyRunning` and leaves the active run untouched.
+2. [openDataset](internal/ingestion/download.go) accepts HTTP `200 OK` and
+   closes rejected responses. The worker owns the successful response body
+   and closes it on every return path.
+3. [walkArchive](internal/ingestion/archive.go) opens and closes the gzip
+   reader. It visits regular tar entries sequentially. The callback borrows
+   the current file reader until it returns. Advancing to the next file skips
+   the unread body. Those bytes still travel over the network and through
+   the decompressor. Reading gzip to EOF verifies the checksum.
+4. [countSenders](internal/ingestion/counts.go) keeps a private map in the
+   worker and reports progress after each file. The map grows with the
+   number of distinct senders. After the archive passes validation,
+   [topSenders](internal/ingestion/ranking.go) sorts the counts once and
+   copies out at most ten entries so the full sorted slice can be released.
 
-## Proposed counting rules
+### Lifecycle and limits
 
-Each email file counts once. If a message appears in the sender's sent
-folder and two recipients' inboxes, it contributes three to the sender's
-count. The dataset can assign different Message-IDs to copies with
-identical content, so we cannot reliably identify a single send event.
+[Service](internal/ingestion/service.go) uses a mutex to protect state,
+progress and published rankings. Each accepted start clears previous
+progress and results. A new run can follow either success or failure.
 
-Group messages by the original `From` header value. Some addresses in
-the dataset contain consecutive dots, which strict address parsers reject.
-Messages with a missing or empty `From` count toward progress and are
-excluded from sender rankings. Files with malformed email headers also
-count as processed and are tracked separately. They do not contribute to
-sender rankings. A read or archive error fails ingestion and discards
-partial rankings.
+| State | Finished | Progress | Rankings |
+| --- | --- | --- | --- |
+| `idle` | No | Zero | Unavailable |
+| `running` | No | Live | Unavailable |
+| `completed` | Yes | Final | Available |
+| `failed` | Yes | Last reported | Unavailable |
 
-Rank senders by message count, highest first. Break ties by the original
-`From` value in ascending, case-sensitive order. Return at most ten senders.
+The context passed to `Start` controls the download. Cancelling the context
+passed to `Wait` only stops that caller from waiting. Check `Status` for the
+outcome.
+
+State lives in memory. Restarting the process loses all progress and
+results. Each service instance can run one ingestion independently, so
+multiple replicas could duplicate work and return different results.
+
+## Counting rules
+
+Each regular file counts once. A message in a sent folder and two inboxes
+contributes three copies. Copies can have different Message-IDs, which
+makes deduplication unreliable.
+
+[readSender](internal/ingestion/sender.go) uses the first `From` value
+returned by Go's `net/mail` parser. It preserves case and display names
+and accepts consecutive dots that strict address validation would reject.
+
+- Missing or empty `From` values count toward progress only.
+- Malformed headers count toward both processed and malformed totals.
+  Processing continues without adding a sender.
+- Download or archive errors fail the run and discard partial rankings.
+
+Rankings use descending message count. Ties use ascending, case-sensitive
+`From` values, including at the cutoff for tenth place.
+
+## Full dataset validation
+
+A manual run on Linux with Go 1.27.5 used `Service.Start` and `Service.Wait`
+to stream the [CMU archive](https://www.cs.cmu.edu/~enron/enron_mail_20150507.tar.gz)
+through the worker. The run completed and matched the expected file count.
+
+| Measurement | Observed value |
+| --- | ---: |
+| Processed files | 517,401 |
+| Files with malformed headers, included above | 27 |
+| Elapsed time including download | 8 min 29 s |
+| Peak resident memory of the test process | 40.7 MiB |
+
+Timing depends on the network and host. The memory figure covers the
+entire test process, measured without the race detector.
+
+<details>
+<summary>Top ten senders from this run</summary>
+
+| Rank | Sender | Messages |
+| ---: | --- | ---: |
+| 1 | `kay.mann@enron.com` | 16,735 |
+| 2 | `vince.kaminski@enron.com` | 14,368 |
+| 3 | `jeff.dasovich@enron.com` | 11,411 |
+| 4 | `pete.davis@enron.com` | 9,149 |
+| 5 | `chris.germany@enron.com` | 8,801 |
+| 6 | `sara.shackleton@enron.com` | 8,777 |
+| 7 | `enron.announcements@enron.com` | 8,587 |
+| 8 | `tana.jones@enron.com` | 8,490 |
+| 9 | `steven.kean@enron.com` | 6,759 |
+| 10 | `kate.symes@enron.com` | 5,438 |
+
+</details>
