@@ -83,6 +83,11 @@ progress and results. A new run can follow either success or failure.
 | `completed` | Yes | Final | Available |
 | `failed` | Yes | Last reported | Unavailable |
 
+Each download has a 30-minute limit, including time spent reading the
+response body. This keeps a stalled download from blocking future runs.
+A slow download can also reach the limit even while making progress.
+If the download times out, the run fails and you can retry with `POST /start`.
+
 The worker uses the application context, so closing the HTTP request leaves
 the download running. SIGINT or SIGTERM cancels the download. The server
 allows up to ten seconds in total for active HTTP requests to finish and

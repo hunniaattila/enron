@@ -9,8 +9,43 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/hunniaattila/enron/internal/ingestion"
 )
+
+type stalledTransport struct{}
+
+func (stalledTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestStalledDownloadAllowsRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := newDatasetClient()
+		client.Transport = stalledTransport{}
+		service := ingestion.NewService(client, datasetURL, slog.New(slog.DiscardHandler))
+
+		// Each attempt gets its own deadline while the application stays alive.
+		for attempt := 1; attempt <= 2; attempt++ {
+			start := time.Now()
+			if err := service.Start(t.Context()); err != nil {
+				t.Fatalf("attempt %d: start: %v", attempt, err)
+			}
+			if err := service.Wait(t.Context()); err != nil {
+				t.Fatalf("attempt %d: wait: %v", attempt, err)
+			}
+			if elapsed := time.Since(start); elapsed != 30*time.Minute {
+				t.Fatalf("attempt %d: elapsed %v, want 30m", attempt, elapsed)
+			}
+			if got := service.Status().State; got != ingestion.StateFailed {
+				t.Fatalf("attempt %d: got %v, want failed", attempt, got)
+			}
+		}
+	})
+}
 
 func TestServerClosesIncompleteRequest(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)

@@ -20,7 +20,7 @@ const datasetURL = "https://www.cs.cmu.edu/~enron/enron_mail_20150507.tar.gz"
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	appCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	service := ingestion.NewService(http.DefaultClient, datasetURL, logger)
+	service := ingestion.NewService(newDatasetClient(), datasetURL, logger)
 	server := newServer(logger, api.NewHandler(appCtx, service, logger))
 	server.RegisterOnShutdown(stop) // Restore default handling for a second signal.
 
@@ -30,6 +30,10 @@ func main() {
 		logger.Error("HTTP server failed", "addr", server.Addr, "error", err)
 		os.Exit(1)
 	}
+}
+
+func newDatasetClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Minute}
 }
 
 func newServer(logger *slog.Logger, handler http.Handler) *http.Server {
