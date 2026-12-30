@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,25 @@ func TestCountSendersDiscardsPartialResults(t *testing.T) {
 	})
 	if !errors.Is(err, io.ErrUnexpectedEOF) || counts != nil || last != (Progress{Processed: 1}) {
 		t.Errorf("want truncated archive error, no counts and one processed message, got %v, %v, %+v", err, counts, last)
+	}
+}
+
+func TestCountSendersSkipsOversizedHeaderButAcceptsLargeBody(t *testing.T) {
+	large := strings.Repeat("x", 2*maxHeaderBytes)
+	data := testArchive(t,
+		"From: "+large,
+		"From: alice@example.test\n\n"+large,
+		"From: bob@example.test\n\nLast",
+	)
+	var last Progress
+	counts, err := countSenders(bytes.NewReader(data), func(p Progress) {
+		last = p
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"alice@example.test": 1, "bob@example.test": 1}
+	if !maps.Equal(counts, want) || last != (Progress{Processed: 3, Malformed: 1}) {
+		t.Errorf("got %d senders and progress %+v, want Alice and Bob with one malformed file", len(counts), last)
 	}
 }

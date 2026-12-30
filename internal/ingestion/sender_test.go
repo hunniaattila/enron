@@ -56,3 +56,29 @@ func TestReadSenderDoesNotRequireBody(t *testing.T) {
 		t.Errorf("unexpected sender %q", got)
 	}
 }
+
+func TestReadSenderHeaderBoundary(t *testing.T) {
+	const prefix = "From: alice@example.test\r\nSubject: "
+	const end = "\r\n\r\n"
+	padding := strings.Repeat("x", maxHeaderBytes-len(prefix)-len(end))
+
+	got, err := readSender(strings.NewReader(prefix + padding + end))
+	if err != nil || got != "alice@example.test" {
+		t.Fatalf("header at limit: got %q, %v", got, err)
+	}
+	_, err = readSender(strings.NewReader(prefix + padding + "x" + end))
+	if !errors.Is(err, errMalformedHeader) {
+		t.Fatalf("one byte over limit: got %v, want malformed header", err)
+	}
+}
+
+func TestReadSenderStopsBeforeReadingEntireLongLine(t *testing.T) {
+	input := strings.NewReader("From: " + strings.Repeat("x", 2*maxHeaderBytes))
+	got, err := readSender(input)
+	if got != "" || !errors.Is(err, errMalformedHeader) {
+		t.Fatalf("got sender length %d and error %v, want no sender and malformed header", len(got), err)
+	}
+	if read := input.Size() - int64(input.Len()); read > maxHeaderBytes {
+		t.Errorf("read %d bytes, limit is %d", read, maxHeaderBytes)
+	}
+}

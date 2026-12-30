@@ -73,8 +73,11 @@ returned by Go's `net/mail` parser. It preserves case and display names
 and accepts consecutive dots that strict address validation would reject.
 
 - Missing or empty `From` values count toward progress only.
-- Malformed headers count toward both processed and malformed totals.
-  Processing continues without adding a sender.
+- Header parsing is limited to 1 MiB per file, including the blank line
+  separating headers from the body. This bounds how much input the parser
+  can buffer for a line with no newline. Bodies can exceed this limit.
+- Malformed or oversized headers count toward both processed and malformed
+  totals. Processing continues without adding a sender.
 - Download or archive errors fail the run and discard partial rankings.
 
 Rankings use descending message count. Ties use ascending, case-sensitive
