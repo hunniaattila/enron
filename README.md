@@ -2,8 +2,8 @@
 
 The Go package [internal/ingestion](internal/ingestion) streams the
 [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
-progress and ranks the ten most frequent senders. The HTTP server currently
-exposes only `GET /healthz`. The ingestion routes below are planned.
+progress and ranks the ten most frequent senders. The HTTP server exposes
+`GET /healthz`, `POST /start`, `GET /status` and `GET /top-senders`.
 
 ## Run locally
 
@@ -14,13 +14,42 @@ The liveness check returns `200 OK` with an empty body.
 Run `go test -race ./...` to exercise the worker with synthetic archives.
 The automated tests do not download the dataset.
 
-## Planned API
+## Start ingestion
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/start` | Start downloading and processing the dataset. |
-| GET | `/status` | Report whether ingestion has finished and how many messages have been processed. |
-| GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
+Run `curl -i -X POST http://localhost:8080/start` to download and process the
+CMU archive in the background. The server returns `202 Accepted` with
+`Location: /status`. A second start during ingestion returns `409 Conflict`.
+Starting again after completion or failure resets progress and rankings.
+During shutdown, the route returns `503 Service Unavailable` if the
+application context has already been cancelled.
+
+## Check ingestion status
+
+Run `curl http://localhost:8080/status` to get a JSON snapshot. Before the
+first run, the response looks like this.
+
+```json
+{"state":"idle","finished":false,"processed":0,"malformed":0}
+```
+
+`finished` is true for both completed and failed runs. The processed total
+includes malformed files.
+
+## Check the top senders
+
+Run `curl -i http://localhost:8080/top-senders`. While ingestion is idle,
+running or failed, the endpoint returns `409 Conflict` with the current state.
+
+```json
+{"error":"rankings require a completed ingestion","state":"idle"}
+```
+
+After successful ingestion, the endpoint returns `200 OK` with up to ten
+entries in rank order. A run with no eligible senders returns `[]`.
+
+```json
+[{"sender":"alice@example.test","count":9},{"sender":"bob@example.test","count":3}]
+```
 
 ## How ingestion works
 
@@ -54,9 +83,15 @@ progress and results. A new run can follow either success or failure.
 | `completed` | Yes | Final | Available |
 | `failed` | Yes | Last reported | Unavailable |
 
-The context passed to `Start` controls the download. Cancelling the context
-passed to `Wait` only stops that caller from waiting. Check `Status` for the
-outcome.
+Each download has a 30-minute limit, including time spent reading the
+response body. This keeps a stalled download from blocking future runs.
+A slow download can also reach the limit even while making progress.
+If the download times out, the run fails and you can retry with `POST /start`.
+
+The worker uses the application context, so closing the HTTP request leaves
+the download running. SIGINT or SIGTERM cancels the download. The server
+allows up to ten seconds in total for active HTTP requests to finish and
+the worker to exit.
 
 State lives in memory. Restarting the process loses all progress and
 results. Each service instance can run one ingestion independently, so
