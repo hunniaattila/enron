@@ -3,8 +3,7 @@
 The Go package [internal/ingestion](internal/ingestion) streams the
 [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
 progress and ranks the ten most frequent senders. The HTTP server exposes
-`GET /healthz`, `GET /status` and `GET /top-senders`. Starting ingestion over
-HTTP is planned.
+`GET /healthz`, `POST /start`, `GET /status` and `GET /top-senders`.
 
 ## Run locally
 
@@ -15,10 +14,19 @@ The liveness check returns `200 OK` with an empty body.
 Run `go test -race ./...` to exercise the worker with synthetic archives.
 The automated tests do not download the dataset.
 
+## Start ingestion
+
+Run `curl -i -X POST http://localhost:8080/start` to download and process the
+CMU archive in the background. The server returns `202 Accepted` with
+`Location: /status`. A second start during ingestion returns `409 Conflict`.
+Starting again after completion or failure resets progress and rankings.
+During shutdown, the route returns `503 Service Unavailable` if the
+application context has already been cancelled.
+
 ## Check ingestion status
 
-Run `curl http://localhost:8080/status` to get a JSON snapshot. The server
-stays idle until the start route is connected.
+Run `curl http://localhost:8080/status` to get a JSON snapshot. Before the
+first run, the response looks like this.
 
 ```json
 {"state":"idle","finished":false,"processed":0,"malformed":0}
@@ -42,8 +50,6 @@ entries in rank order. A run with no eligible senders returns `[]`.
 ```json
 [{"sender":"alice@example.test","count":9},{"sender":"bob@example.test","count":3}]
 ```
-
-The planned `POST /start` route will trigger ingestion.
 
 ## How ingestion works
 
@@ -77,9 +83,10 @@ progress and results. A new run can follow either success or failure.
 | `completed` | Yes | Final | Available |
 | `failed` | Yes | Last reported | Unavailable |
 
-The context passed to `Start` controls the download. Cancelling the context
-passed to `Wait` only stops that caller from waiting. Check `Status` for the
-outcome.
+The worker uses the application context, so closing the HTTP request leaves
+the download running. SIGINT or SIGTERM cancels the download. The server
+allows up to ten seconds in total for active HTTP requests to finish and
+the worker to exit.
 
 State lives in memory. Restarting the process loses all progress and
 results. Each service instance can run one ingestion independently, so

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -13,8 +15,13 @@ import (
 )
 
 type stubService struct {
+	start   func(context.Context) error
 	status  ingestion.Status
 	senders []ingestion.SenderCount
+}
+
+func (s stubService) Start(ctx context.Context) error {
+	return s.start(ctx)
 }
 
 func (s stubService) Status() ingestion.Status {
@@ -29,7 +36,7 @@ func TestHealthz(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	NewHandler(stubService{}, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+	NewHandler(t.Context(), stubService{}, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("GET /healthz returned %d, want 200", rec.Code)
@@ -54,7 +61,7 @@ func TestStatus(t *testing.T) {
 			service := stubService{status: ingestion.Status{State: tc.state, Progress: tc.progress}}
 			req := httptest.NewRequest(http.MethodGet, "/status", nil)
 			rec := httptest.NewRecorder()
-			NewHandler(service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+			NewHandler(t.Context(), service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET /status returned %d, want 200", rec.Code)
@@ -113,7 +120,7 @@ func TestTopSenders(t *testing.T) {
 			service := stubService{status: ingestion.Status{State: tc.state}, senders: tc.senders}
 			req := httptest.NewRequest(http.MethodGet, "/top-senders", nil)
 			rec := httptest.NewRecorder()
-			NewHandler(service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+			NewHandler(t.Context(), service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
 
 			if rec.Code != tc.code {
 				t.Fatalf("got %d, want %d", rec.Code, tc.code)
@@ -130,6 +137,53 @@ func TestTopSenders(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want map[string]string
+	}{
+		{"accepted", nil, http.StatusAccepted, nil},
+		{"running", ingestion.ErrAlreadyRunning, http.StatusConflict,
+			map[string]string{"error": "ingestion already running", "state": "running"}},
+		{"shutdown", context.Canceled, http.StatusServiceUnavailable,
+			map[string]string{"error": "service shutting down"}},
+		{"failure", errors.New("internal details"), http.StatusInternalServerError,
+			map[string]string{"error": "could not start ingestion"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appCtx := t.Context()
+			service := stubService{start: func(ctx context.Context) error {
+				if ctx != appCtx {
+					t.Error("expected the application context")
+				}
+				return tc.err
+			}}
+			req := httptest.NewRequest(http.MethodPost, "/start", nil)
+			rec := httptest.NewRecorder()
+			NewHandler(appCtx, service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+
+			if rec.Code != tc.code {
+				t.Fatalf("got %d, want %d", rec.Code, tc.code)
+			}
+			if tc.code == http.StatusAccepted {
+				if rec.Header().Get("Location") != "/status" || rec.Body.Len() != 0 {
+					t.Error("expected an empty response pointing to /status")
+				}
+				return
+			}
+			var got map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})

@@ -43,7 +43,7 @@ func TestShutdownPreservesListenError(t *testing.T) {
 	serveErr := make(chan error, 1)
 	serveErr <- bindErr
 
-	if err := shutdown(&http.Server{}, serveErr); !errors.Is(err, bindErr) {
+	if err := shutdown(t.Context(), &http.Server{}, serveErr); !errors.Is(err, bindErr) {
 		t.Fatalf("shutdown returned %v, want the original bind error", err)
 	}
 }
@@ -56,6 +56,7 @@ func TestRunFinishesActiveRequest(t *testing.T) {
 
 	addr := make(chan string, 1)
 	shuttingDown := make(chan struct{})
+	handlerDone := make(chan struct{})
 	server := &http.Server{
 		Addr: "127.0.0.1:0",
 		BaseContext: func(l net.Listener) context.Context {
@@ -63,6 +64,7 @@ func TestRunFinishesActiveRequest(t *testing.T) {
 			return timeout
 		},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			defer close(handlerDone)
 			cancel()
 			select {
 			case <-shuttingDown:
@@ -76,7 +78,20 @@ func TestRunFinishesActiveRequest(t *testing.T) {
 	defer server.Close()
 
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, server, slog.New(slog.DiscardHandler)) }()
+	waitCalled := false
+	wait := func(shutdownCtx context.Context) error {
+		waitCalled = true
+		select {
+		case <-handlerDone:
+		default:
+			t.Error("worker wait started before the handler returned")
+		}
+		if _, ok := shutdownCtx.Deadline(); !ok {
+			t.Error("worker wait has no deadline")
+		}
+		return shutdownCtx.Err()
+	}
+	go func() { done <- run(ctx, server, slog.New(slog.DiscardHandler), wait) }()
 
 	select {
 	case address := <-addr:
@@ -99,6 +114,9 @@ func TestRunFinishesActiveRequest(t *testing.T) {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !waitCalled {
+			t.Error("server exited without waiting for ingestion")
 		}
 	case <-timeout.Done():
 		t.Fatal("server did not stop")
