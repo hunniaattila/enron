@@ -2,12 +2,18 @@ package ingestion
 
 import (
 	"errors"
+	"log/slog"
+	"net/http"
 	"slices"
 	"testing"
 )
 
+func newTestService(client *http.Client) *Service {
+	return NewService(client, datasetURL, slog.New(slog.DiscardHandler))
+}
+
 func TestServiceRetryAfterFailure(t *testing.T) {
-	s := NewService()
+	s := newTestService(http.DefaultClient)
 	if got := s.Status(); got.State != StateIdle || got.State.Finished() {
 		t.Fatalf("unexpected initial status: %+v", got)
 	}
@@ -33,7 +39,7 @@ func TestServiceRetryAfterFailure(t *testing.T) {
 }
 
 func TestServiceRestartAfterSuccess(t *testing.T) {
-	s := NewService()
+	s := newTestService(http.DefaultClient)
 	s.begin()
 	s.reportProgress(Progress{Processed: 2})
 	want := []SenderCount{{Sender: "a@example.test", Count: 2}}
@@ -57,7 +63,7 @@ func TestServiceRestartAfterSuccess(t *testing.T) {
 }
 
 func TestServiceConcurrentStarts(t *testing.T) {
-	s := NewService()
+	s := newTestService(http.DefaultClient)
 	start := make(chan struct{})
 	accepted := make(chan bool, 2)
 	for range 2 {

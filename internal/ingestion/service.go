@@ -1,6 +1,8 @@
 package ingestion
 
 import (
+	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 )
@@ -28,14 +30,24 @@ type Status struct {
 
 // Service coordinates one ingestion at a time within this process.
 type Service struct {
+	client *http.Client
+	url    string
+	logger *slog.Logger
+
 	mu      sync.Mutex
 	status  Status
 	results []SenderCount
+	done    chan struct{}
 }
 
 // NewService creates an idle ingestion service.
-func NewService() *Service {
-	return &Service{status: Status{State: StateIdle}}
+func NewService(client *http.Client, url string, logger *slog.Logger) *Service {
+	return &Service{
+		client: client,
+		url:    url,
+		logger: logger,
+		status: Status{State: StateIdle},
+	}
 }
 
 // begin reserves the run before the caller launches a worker.
@@ -48,6 +60,7 @@ func (s *Service) begin() bool {
 	}
 	s.status = Status{State: StateRunning}
 	s.results = nil
+	s.done = make(chan struct{})
 	return true
 }
 
@@ -62,6 +75,7 @@ func (s *Service) reportProgress(p Progress) {
 func (s *Service) finish(results []SenderCount, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer close(s.done)
 
 	if err != nil {
 		s.status.State = StateFailed
