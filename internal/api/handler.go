@@ -11,6 +11,7 @@ import (
 // IngestionService provides the operations used by the HTTP routes.
 type IngestionService interface {
 	Status() ingestion.Status
+	TopSenders() ([]ingestion.SenderCount, ingestion.State)
 }
 
 type statusResponse struct {
@@ -20,8 +21,27 @@ type statusResponse struct {
 	Malformed int             `json:"malformed"`
 }
 
+type senderResponse struct {
+	Sender string `json:"sender"`
+	Count  int    `json:"count"`
+}
+
+type errorResponse struct {
+	Error string          `json:"error"`
+	State ingestion.State `json:"state"`
+}
+
 // NewHandler registers the service's HTTP routes.
 func NewHandler(service IngestionService, logger *slog.Logger) http.Handler {
+	writeJSON := func(w http.ResponseWriter, code int, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(code)
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			logger.Error("Write JSON response", "error", err)
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -34,12 +54,23 @@ func NewHandler(service IngestionService, logger *slog.Logger) http.Handler {
 			Processed: status.Progress.Processed,
 			Malformed: status.Progress.Malformed,
 		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			logger.Error("Write status response", "error", err)
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc("GET /top-senders", func(w http.ResponseWriter, _ *http.Request) {
+		senders, state := service.TopSenders()
+		if state != ingestion.StateCompleted {
+			writeJSON(w, http.StatusConflict, errorResponse{
+				Error: "rankings require a completed ingestion",
+				State: state,
+			})
+			return
 		}
+
+		response := make([]senderResponse, len(senders))
+		for i, entry := range senders {
+			response[i] = senderResponse{Sender: entry.Sender, Count: entry.Count}
+		}
+		writeJSON(w, http.StatusOK, response)
 	})
 	return mux
 }

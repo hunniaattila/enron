@@ -6,17 +6,23 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/hunniaattila/enron/internal/ingestion"
 )
 
 type stubService struct {
-	status ingestion.Status
+	status  ingestion.Status
+	senders []ingestion.SenderCount
 }
 
 func (s stubService) Status() ingestion.Status {
 	return s.status
+}
+
+func (s stubService) TopSenders() ([]ingestion.SenderCount, ingestion.State) {
+	return s.senders, s.status.State
 }
 
 func TestHealthz(t *testing.T) {
@@ -72,6 +78,59 @@ func TestStatus(t *testing.T) {
 			}
 			if !maps.Equal(got, want) {
 				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestTopSenders(t *testing.T) {
+	senders := []ingestion.SenderCount{
+		{Sender: "z@example.test", Count: 9},
+		{Sender: "a@example.test", Count: 3},
+	}
+	ranked := []any{
+		map[string]any{"sender": "z@example.test", "count": float64(9)},
+		map[string]any{"sender": "a@example.test", "count": float64(3)},
+	}
+	unavailable := func(state string) map[string]any {
+		return map[string]any{"error": "rankings require a completed ingestion", "state": state}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		state   ingestion.State
+		senders []ingestion.SenderCount
+		code    int
+		want    any
+	}{
+		{"ranked", ingestion.StateCompleted, senders, http.StatusOK, ranked},
+		{"empty", ingestion.StateCompleted, nil, http.StatusOK, []any{}},
+		{"idle", ingestion.StateIdle, nil, http.StatusConflict, unavailable("idle")},
+		{"running", ingestion.StateRunning, nil, http.StatusConflict, unavailable("running")},
+		{"failed", ingestion.StateFailed, nil, http.StatusConflict, unavailable("failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := stubService{status: ingestion.Status{State: tc.state}, senders: tc.senders}
+			req := httptest.NewRequest(http.MethodGet, "/top-senders", nil)
+			rec := httptest.NewRecorder()
+			NewHandler(service, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+
+			if rec.Code != tc.code {
+				t.Fatalf("got %d, want %d", rec.Code, tc.code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("unexpected Content-Type %q", got)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("unexpected Cache-Control %q", got)
+			}
+
+			var got any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})
 	}

@@ -3,7 +3,8 @@
 The Go package [internal/ingestion](internal/ingestion) streams the
 [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
 progress and ranks the ten most frequent senders. The HTTP server exposes
-`GET /healthz` and `GET /status`. Starting ingestion over HTTP is planned.
+`GET /healthz`, `GET /status` and `GET /top-senders`. Starting ingestion over
+HTTP is planned.
 
 ## Run locally
 
@@ -26,12 +27,23 @@ stays idle until the start route is connected.
 `finished` is true for both completed and failed runs. The processed total
 includes malformed files.
 
-## Planned routes
+## Check the top senders
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/start` | Start downloading and processing the dataset. |
-| GET | `/top-senders` | Return the ten most frequent senders and their counts after successful ingestion. |
+Run `curl -i http://localhost:8080/top-senders`. While ingestion is idle,
+running or failed, the endpoint returns `409 Conflict` with the current state.
+
+```json
+{"error":"rankings require a completed ingestion","state":"idle"}
+```
+
+After successful ingestion, the endpoint returns `200 OK` with up to ten
+entries in rank order. A run with no eligible senders returns `[]`.
+
+```json
+[{"sender":"alice@example.test","count":9},{"sender":"bob@example.test","count":3}]
+```
+
+The planned `POST /start` route will trigger ingestion.
 
 ## How ingestion works
 
