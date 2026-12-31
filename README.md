@@ -1,17 +1,27 @@
 # Enron email metrics
 
-The Go package [internal/ingestion](internal/ingestion) streams the
-[May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/), tracks
-progress and ranks the ten most frequent senders. The HTTP server exposes
-`GET /healthz`, `POST /start`, `GET /status` and `GET /top-senders`.
+This Go service streams the [May 2015 Enron email dataset](https://www.cs.cmu.edu/~enron/)
+and ranks the ten most frequent senders. It keeps progress and results in
+memory and requires no database.
+
+| Request | What to expect |
+| --- | --- |
+| [`POST /start`](#start-ingestion) | Start a background download from CMU. |
+| [`GET /status`](#check-ingestion-status) | Check the run state and message counts. |
+| [`GET /top-senders`](#check-the-top-senders) | Retrieve rankings once the run succeeds. |
+| `GET /healthz` | Check that the HTTP server responds. |
 
 ## Run locally
+
+Choose [Go](#with-go), [Docker](#with-docker) or [Kubernetes](#with-kubernetes-kind).
+Each option uses port 8080. Once the service is running, [start ingestion](#start-ingestion).
+The service needs outbound HTTPS access to CMU for each run.
 
 ### With Go
 
 With Go 1.26 or later, run `go run ./cmd/enron` from the repository root.
 In another terminal, run `curl -i http://localhost:8080/healthz`.
-The liveness check returns `200 OK` with an empty body.
+The liveness check returns `200 OK` with an empty body, even if a download fails.
 
 Run `go test -race ./...` to exercise the worker with synthetic archives.
 The automated tests do not download the dataset.
@@ -31,8 +41,7 @@ The build stage compiles a static Go binary. The distroless runtime runs
 it as a non-root user and includes CA certificates for the HTTPS download.
 The service streams the archive in memory and needs no writable volume.
 
-Use the same API commands below. To check graceful shutdown, run the
-following commands while the service is running.
+After trying the [API](#start-ingestion), stop and remove the container.
 
 ```sh
 docker stop enron
@@ -92,8 +101,10 @@ first run, the response looks like this.
 {"state":"idle","finished":false,"processed":0,"malformed":0}
 ```
 
-`finished` is true for both completed and failed runs. The processed total
-includes malformed files.
+After starting ingestion, poll until `finished` is true. Check `state`
+before fetching rankings. A `completed` run has results. For a `failed`
+run, check the server logs and retry with `POST /start`. The `processed`
+count includes malformed files.
 
 ## Check the top senders
 
@@ -106,6 +117,7 @@ running or failed, the endpoint returns `409 Conflict` with the current state.
 
 After successful ingestion, the endpoint returns `200 OK` with up to ten
 entries in rank order. A run with no eligible senders returns `[]`.
+Here is an example with two senders.
 
 ```json
 [{"sender":"alice@example.test","count":9},{"sender":"bob@example.test","count":3}]
@@ -127,8 +139,9 @@ entries in rank order. A run with no eligible senders returns `[]`.
 4. [countSenders](internal/ingestion/counts.go) keeps a private map in the
    worker and reports progress after each file. The map grows with the
    number of distinct senders. After the archive passes validation,
-   [topSenders](internal/ingestion/ranking.go) sorts the counts once and
-   copies out at most ten entries so the full sorted slice can be released.
+   [topSenders](internal/ingestion/ranking.go) sorts the counts once. If
+   there are more than ten senders, it copies the top ten so the full
+   sorted slice can be released.
 
 ### Lifecycle and limits
 
@@ -211,3 +224,27 @@ entire test process, measured without the race detector.
 | 10 | `kate.symes@enron.com` | 5,438 |
 
 </details>
+
+## Performance profiling
+
+A separate experiment with Go 1.26.12 timed the download of the first
+16 MiB of the compressed archive. Replaying those bytes from memory through
+[`countSenders`](internal/ingestion/counts.go) isolated processing time.
+Each pass processed 17,478 files before reaching the expected end-of-stream
+error. The partial archive produced no rankings.
+
+| Measurement | Observed value |
+| --- | ---: |
+| Download time (one request) | 18.68 s |
+| Local processing time (median of nine passes) | 389 ms |
+| Gzip decompression (cumulative) | 68% of CPU samples |
+| Sender map updates and progress reporting combined | <1% of CPU samples |
+
+Go's `pprof` profiles covered 13 additional passes without concurrent status
+requests. About 93% of allocated bytes came from `mail.ReadMessage` and
+the functions it calls, including the buffers used to read email headers.
+
+On this connection, downloading the sample took about 48 times as long as
+processing it locally. These results support keeping header parsing
+sequential. Parallel parsing would require buffering headers for workers
+while gzip decompression would still run sequentially.
