@@ -44,6 +44,36 @@ Expect exit code `0`. Docker sends SIGTERM directly to the Go process and
 allows 15 seconds before forcing it to exit. The service uses up to ten
 seconds for graceful shutdown.
 
+### With Kubernetes (kind)
+
+Use Docker, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/) and
+`kubectl` to run a disposable local cluster. Start in the repository root
+with port 8080 free and no existing kind cluster named `enron`. The commands
+use a separate kubeconfig so your current cluster context stays unchanged.
+
+```sh
+docker build -t enron:local .
+cluster_dir=$(mktemp -d)
+kind create cluster --name enron --kubeconfig "$cluster_dir/config"
+kind load docker-image enron:local --name enron
+kubectl --kubeconfig "$cluster_dir/config" apply -f k8s/
+kubectl --kubeconfig "$cluster_dir/config" rollout status deployment/enron
+kubectl --kubeconfig "$cluster_dir/config" port-forward service/enron 8080:8080
+```
+
+Leave the port-forward running and use the API commands below in another
+terminal. For cleanup, press Ctrl+C in the first terminal and run
+`kind delete cluster --name enron --kubeconfig "$cluster_dir/config"`.
+
+The [Deployment](k8s/deployment.yaml) runs one replica because each process
+owns its ingestion state. The `Recreate` strategy prevents overlapping
+revisions during updates at the cost of brief downtime. Replacing the pod
+clears progress and rankings, so start ingestion again with `POST /start`.
+
+The [ClusterIP Service](k8s/service.yaml) gives other pods in the same
+namespace a stable address at `http://enron:8080`. A local port-forward
+selects a specific pod. Restart the port-forward if that pod is replaced.
+
 ## Start ingestion
 
 Run `curl -i -X POST http://localhost:8080/start` to download and process the
